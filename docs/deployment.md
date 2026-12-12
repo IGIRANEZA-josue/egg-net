@@ -77,6 +77,16 @@ certificate is not verified (`rejectUnauthorized: false`) because the CA is not
 in a serverless container's trust store — the connection is still encrypted.
 `DATABASE_SSL=false` opts out; `true` forces it on.
 
+**4. Connect as the table owner (`postgres`), not a separate app role.**
+Supabase ships an event trigger (`public.rls_auto_enable`) that turns on Row
+Level Security for **every table created in `public`**. This project's ten tables
+all have `relrowsecurity = true` and **no policies**. The owner bypasses RLS, so
+`postgres` works; any other role connects successfully and then reads **zero
+rows** — the site renders "No products found" with no error anywhere. A new role
+would also need `ALTER DEFAULT PRIVILEGES` (impossible for a non-superuser
+owner) or it falls over on each new migration. Do not "improve" this by
+introducing a least-privilege app role.
+
 ### The password
 
 The database password is set when the project is created and is **not
