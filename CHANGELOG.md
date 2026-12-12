@@ -34,6 +34,13 @@ handling that survives a managed, pooled database.
 - `src/db/connection.test.ts` — 9 tests pinning the pooled / TLS / pool-size
   decisions for pooler, direct, local, `sslmode=require` and override cases.
 
+### Added (continued)
+
+- `npm run db:setup` — `db:migrate` then `db:seed` in one step, for bringing a
+  fresh database up.
+- `drizzle.config.ts` turns on TLS by itself for Supabase URLs, so
+  `db:migrate` and the running app make the same choice.
+
 ### Applied to the `egg-net` Supabase project
 
 Migrations `0000`–`0004` were applied through the Supabase connector, giving 10

@@ -87,14 +87,32 @@ pooler, not a bare `postgres`.
 
 ### Schema and seed data
 
+The `egg-net` project is already migrated: migrations `0000`–`0004` and the five
+seed listings are applied. What is missing is an admin account, because seeding
+one needs a bcrypt hash and a password only you should know.
+
+Run this once, from the repo root, with the pooler URL:
+
 ```bash
-DATABASE_URL="<pooler url>" npm run db:migrate
-DATABASE_URL="<pooler url>" JWT_SECRET="<secret>" \
-  ADMIN_EMAIL="you@example.com" ADMIN_PASSWORD="<real password>" npm run db:seed
+DATABASE_URL="postgresql://postgres.<ref>:<db-password>@aws-0-<region>.pooler.supabase.com:5432/postgres" \
+JWT_SECRET="<the same secret Vercel uses>" \
+ADMIN_EMAIL="you@example.com" \
+ADMIN_PASSWORD="<a real password, 12+ chars>" \
+npm run db:setup
 ```
+
+`db:setup` is `db:migrate` then `db:seed`. Both are idempotent: migrations skip
+what is applied, and the seed skips rows that already exist — it will **not**
+reset an existing password.
+
+Then sign in at `/admin/login`, and change that password from `/profile` once you
+are in. The seed never invents credentials: without `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` it creates no admin and says so.
 
 `npm run db:migrate` applies every file in `drizzle/` — the same SQL the test
 database is built from — so a migration that passes locally applies unchanged.
+`drizzle.config.ts` turns on TLS by itself for Supabase URLs, matching what the
+app does at runtime.
 
 ### Supabase Auth is not used
 
