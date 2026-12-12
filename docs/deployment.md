@@ -51,6 +51,61 @@ lost between deployments.
    `checks.db = "ok"`. If `ok` is false, the database is unreachable from the
    function.
 
+## Supabase
+
+Supabase is managed PostgreSQL 17 with a connection pooler. Three things matter,
+and two are easy to get wrong.
+
+**1. Use the pooler host, not the direct one.**
+
+```
+postgresql://postgres.<project-ref>:<db-password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+```
+
+The direct host `db.<ref>.supabase.co` has **no IPv4 address** on newer projects,
+so a Vercel function (IPv4-only) cannot reach it and the app hangs until the
+connection times out. `aws-0-<region>.pooler.supabase.com` resolves over IPv4.
+
+**2. The pooler runs in transaction mode**, which keeps no session state between
+statements, so named prepared statements fail with
+`prepared statement "s1" does not exist`. The app detects a pooler host (or
+`?pgbouncer=true`) and uses unnamed statements with a smaller pool. If you still
+see that error, append `?pgbouncer=true` to the connection string.
+
+**3. TLS is on automatically** for `*.supabase.co` / `.com` / `.net` hosts. The
+certificate is not verified (`rejectUnauthorized: false`) because the CA is not
+in a serverless container's trust store — the connection is still encrypted.
+`DATABASE_SSL=false` opts out; `true` forces it on.
+
+### The password
+
+The database password is set when the project is created and is **not
+retrievable afterwards** — only resettable. Reset it in the dashboard
+(Database → Settings → Reset database password), then put the new value in the
+connection string. Use the `postgres.<project-ref>` username form through the
+pooler, not a bare `postgres`.
+
+### Schema and seed data
+
+```bash
+DATABASE_URL="<pooler url>" npm run db:migrate
+DATABASE_URL="<pooler url>" JWT_SECRET="<secret>" \
+  ADMIN_EMAIL="you@example.com" ADMIN_PASSWORD="<real password>" npm run db:seed
+```
+
+`npm run db:migrate` applies every file in `drizzle/` — the same SQL the test
+database is built from — so a migration that passes locally applies unchanged.
+
+### Supabase Auth is not used
+
+This app has its own accounts: bcrypt hashes in `users`, signed JWTs in an
+HttpOnly cookie (`src/lib/auth.ts`). Supabase here is a **database only** —
+`auth.users` stays empty, and Row Level Security is not involved because every
+query runs server-side as `postgres`, never from the browser.
+
+Never put the service-role key in a `NEXT_PUBLIC_*` variable. Nothing in this app
+needs it.
+
 ## Using the app locally instead
 
 Vercel is optional. `docker-compose.yml` starts PostgreSQL 16 and the rest runs

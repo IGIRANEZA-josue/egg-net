@@ -366,6 +366,28 @@ Test a restore before you need one.
 
 ---
 
+## Using Supabase
+
+Supabase works as the database with no code changes: it is PostgreSQL 17, and the
+app talks to it through `DATABASE_URL`.
+
+```bash
+# Pooler host, not db.<ref>.supabase.co (that one has no IPv4 on new projects).
+DATABASE_URL="postgresql://postgres.<project-ref>:<db-password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
+npm run db:migrate
+```
+
+- **TLS is automatic** for Supabase hosts; `DATABASE_SSL` only overrides it.
+- **The pooler is detected**: the app uses unnamed prepared statements and a pool
+  of 3, because transaction-mode pooling keeps no session state.
+- **Only the database is used.** Auth is this app's own (bcrypt + signed HttpOnly
+  cookie in `src/lib/auth.ts`), not Supabase Auth, and queries run server-side as
+  `postgres` — so RLS never applies and the service-role key is never needed in
+  the browser.
+
+Details, including resetting the database password, are in
+[`docs/deployment.md`](docs/deployment.md#supabase).
+
 ## Deploying
 
 See [`docs/deployment.md`](docs/deployment.md). Short version: `next build` needs

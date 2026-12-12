@@ -3,6 +3,43 @@
 All notable changes to EggHub Rwanda. Format based on Keep a Changelog; this
 project does not yet publish versioned releases.
 
+## Unreleased — Supabase as the database
+
+Supabase is PostgreSQL 17, so no query or schema changed — only connection
+handling that survives a managed, pooled database.
+
+### Changed
+
+- **`src/db/index.ts` inspects the connection string before connecting.**
+  - Detects a pooler (`*.pooler.supabase.com`, `?pgbouncer=true`,
+    `pool_mode=transaction`) and drops the pool to 3 connections: a serverless
+    instance opening ten each is how a free-tier database runs out. Override with
+    `DATABASE_POOL_MAX`.
+  - Enables TLS automatically for `*.supabase.co` / `.com` / `.net` hosts and for
+    any string carrying `sslmode=require`; `DATABASE_SSL=true|false` overrides.
+    The certificate is not verified — a serverless container has no CA for it —
+    but the connection is encrypted.
+  - Logs the resolved host, whether it is pooled and whether TLS is on, once per
+    process, so a misconfigured deployment says so instead of hanging.
+- `.env.example` documents the pooler URL shape and the new defaults.
+
+### Added
+
+- `docs/deployment.md#supabase`: why the pooler host is required (the direct
+  `db.<ref>.supabase.co` has no IPv4 on new projects and is unreachable from
+  Vercel), the transaction-mode caveat, the TLS posture, resetting the database
+  password, and why Supabase **Auth** is not used — accounts stay in `users` with
+  bcrypt hashes and this app's JWTs, and RLS is not involved because every query
+  runs server-side as `postgres`.
+- `src/db/connection.test.ts` — 9 tests pinning the pooled / TLS / pool-size
+  decisions for pooler, direct, local, `sslmode=require` and override cases.
+
+### Applied to the `egg-net` Supabase project
+
+Migrations `0000`–`0004` were applied through the Supabase connector, giving 10
+tables with the expected column counts, matching the schema the test database is
+built from. The 5 seed products and their opening stock movements are inserted.
+
 ## Unreleased — complete admin dashboard
 
 The admin area could manage products, orders, promotions and customers, but it
