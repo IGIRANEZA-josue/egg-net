@@ -222,14 +222,17 @@ List endpoints accept `?page=` and `?pageSize=` (default 50, max 200) and return
 
 ## The admin area
 
-The admin screens are **not linked from the public site** — there is no admin
-entry point in the footer or navigation. Staff go to `/admin` directly, or to
-`/login?next=/admin` if they are signed out; logging in as an admin lands on
-`/admin`.
+Staff enter through the **Admin** link in the footer — its own link in the EggHub
+column, not inside a menu — which goes to `/admin/login`. Signing in there
+redirects to `/admin`. A customer who tries that page is refused with "That
+account is not an administrator" rather than being quietly logged in.
 
-Access is still enforced server-side: `src/app/admin/layout.tsx` checks the role
-on every request, and every `/api/admin/*` route requires an admin session, so
-knowing the URL is not enough to get in.
+Admins can also go straight to `/admin`, or to `/login?next=/admin`.
+
+Access is enforced server-side at every layer: `src/app/admin/layout.tsx` checks
+the role on each request, and every `/api/admin/*` route calls `requireAdmin`,
+which returns 401 when signed out and 403 for a customer. Knowing a URL gets
+nobody in.
 
 ### What an admin can do
 
@@ -240,6 +243,8 @@ knowing the URL is not enough to get in.
 | `/admin/products/new` | Add a product with an uploaded photo |
 | `/admin/orders` | Filter, open an order, move it through the legal status steps, set payment status, cancel with a reason |
 | `/admin/customers` | Every account with orders and total spent; **issue a one-time password** for a customer who is locked out |
+| `/admin/users` | Every account: search and filter by role/status, open a profile with its order history, edit details, **deactivate** (blocks sign-in, keeps history) or delete |
+| `/admin/inventory` | **Stock in** (quantity, source, date, note) and **stock out** (quantity, reason); the full movement ledger with filters, and totals for received / out / on hand |
 | `/admin/promotions` | Store-wide or product-level discounts |
 | `/admin/sales` | Collected revenue, 7-day chart, best sellers |
 
@@ -361,14 +366,41 @@ Test a restore before you need one.
 
 ---
 
+## Using Supabase
+
+Supabase works as the database with no code changes: it is PostgreSQL 17, and the
+app talks to it through `DATABASE_URL`.
+
+```bash
+# Pooler host, not db.<ref>.supabase.co (that one has no IPv4 on new projects).
+DATABASE_URL="postgresql://postgres.<project-ref>:<db-password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
+npm run db:migrate
+```
+
+- **TLS is automatic** for Supabase hosts; `DATABASE_SSL` only overrides it.
+- **The pooler is detected**: the app uses unnamed prepared statements and a pool
+  of 3, because transaction-mode pooling keeps no session state.
+- **Only the database is used.** Auth is this app's own (bcrypt + signed HttpOnly
+  cookie in `src/lib/auth.ts`), not Supabase Auth, and queries run server-side as
+  `postgres` — so RLS never applies and the service-role key is never needed in
+  the browser.
+- **Connect as `postgres`, not a separate app role.** Supabase enables Row Level
+  Security on every table it sees, and this schema has no policies: the owner
+  bypasses RLS, any other role reads nothing and gets no error.
+- **A deployment with an empty `DATABASE_URL` looks like an empty shop**, not like
+  an error — check `/api/health` (`checks.db`) rather than the storefront.
+
+Details, including resetting the database password, are in
+[`docs/deployment.md`](docs/deployment.md#supabase).
+
 ## Deploying
 
 See [`docs/deployment.md`](docs/deployment.md). Short version: `next build` needs
 no database, but every API route does at runtime — a serverless host has no
 database and an ephemeral filesystem, so set `DATABASE_URL` (a managed Postgres,
-not localhost), `JWT_SECRET`, usually `DATABASE_SSL=true`, then run
-`npm run db:migrate` and the seed once against that database.
-Uploads to `public/uploads` do not survive a redeploy.
+not localhost) and `JWT_SECRET`, then run `npm run db:migrate` and the seed once
+against that database. TLS is inferred from the host, so `DATABASE_SSL` is not
+needed for Supabase. Uploads to `public/uploads` do not survive a redeploy.
 
 ## Testing
 

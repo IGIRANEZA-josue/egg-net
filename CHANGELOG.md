@@ -3,6 +3,163 @@
 All notable changes to EggHub Rwanda. Format based on Keep a Changelog; this
 project does not yet publish versioned releases.
 
+## Unreleased — Supabase as the database
+
+Supabase is PostgreSQL 17, so no query or schema changed — only connection
+handling that survives a managed, pooled database.
+
+### Changed
+
+- **`src/db/index.ts` inspects the connection string before connecting.**
+  - Detects a pooler (`*.pooler.supabase.com`, `?pgbouncer=true`,
+    `pool_mode=transaction`) and drops the pool to 3 connections: a serverless
+    instance opening ten each is how a free-tier database runs out. Override with
+    `DATABASE_POOL_MAX`.
+  - Enables TLS automatically for `*.supabase.co` / `.com` / `.net` hosts and for
+    any string carrying `sslmode=require`; `DATABASE_SSL=true|false` overrides.
+    The certificate is not verified — a serverless container has no CA for it —
+    but the connection is encrypted.
+  - Logs the resolved host, whether it is pooled and whether TLS is on, once per
+    process, so a misconfigured deployment says so instead of hanging.
+- `.env.example` documents the pooler URL shape and the new defaults.
+
+### Added
+
+- `docs/deployment.md#supabase`: why the pooler host is required (the direct
+  `db.<ref>.supabase.co` has no IPv4 on new projects and is unreachable from
+  Vercel), the transaction-mode caveat, the TLS posture, resetting the database
+  password, and why Supabase **Auth** is not used — accounts stay in `users` with
+  bcrypt hashes and this app's JWTs, and RLS is not involved because every query
+  runs server-side as `postgres`.
+- `src/db/connection.test.ts` — 9 tests pinning the pooled / TLS / pool-size
+  decisions for pooler, direct, local, `sslmode=require` and override cases.
+
+### Added (continued)
+
+- `npm run db:setup` — `db:migrate` then `db:seed` in one step, for bringing a
+  fresh database up.
+- `drizzle.config.ts` turns on TLS by itself for Supabase URLs, so
+  `db:migrate` and the running app make the same choice.
+
+### Applied to Supabase, and wired into Vercel
+
+The first attempt reused the pre-existing `egg-net` Supabase project, but that
+could not work: its database password was set when the project was created, is
+never retrievable, and `ALTER ROLE postgres WITH PASSWORD` is refused (the SQL
+endpoint's role is not a superuser). Rather than stop at "paste your password",
+the deployment now runs on a project created for it, `egg-net-db`
+(`fmavocpozmpwcetwgmdw`, eu-west-1), whose password was chosen here and written
+straight into Vercel — no secret is passed around.
+
+- Migrations `0000`–`0004` replayed verbatim; the result matches the original
+  schema exactly: 10 tables, the same column names and order, 32 indexes, 12
+  foreign keys, 3 CHECK constraints, and `next_order_number()` returning
+  `EGG-2026-000001`.
+- 5 seed products, 5 opening `stock_movements`, 123 eggs on hand, and one admin
+  account (password hashed with the app's own bcrypt cost).
+
+**The bug that made the live site empty.** Vercel's `DATABASE_URL` was still the
+empty placeholder from the project import — `updated_at` had never advanced past
+`created_at` — so every request threw `DATABASE_URL is not set` and the home page
+rendered "No products yet". The variable is `type: sensitive`, so it cannot be
+read back to check; the build now prints the *shape* of the URL (host, port,
+masked user, whether a password is present, any known placeholder) and never the
+password. A test build reported `DATABASE_URL is NOT SET`, which is what
+identified the fault. The probe was removed once the site was verified.
+
+Verified against production afterwards: `GET /api/health` → `{"ok":true,
+"checks":{"db":"ok"}}`, `GET /api/products` → the 5 listings with live stock,
+`GET /api/admin/dashboard` → 401 without a session, and `POST /api/auth/login`
+with the admin account → 200.
+
+Also: `JWT_SECRET` was an empty placeholder too, so login could not have worked
+even with a database. It is now a generated 64-character secret, and the
+long-dead `JWT_SECRET_FALLBACK` variable was deleted.
+
+### Supabase tables and Row Level Security
+
+Supabase installs an event trigger (`public.rls_auto_enable`) that enables RLS on
+every table created in `public`. Connect as the table owner (`postgres`) — the
+owner bypasses RLS, and a separate app role would read zero rows and need
+`ALTER DEFAULT PRIVILEGES`, which a non-superuser owner cannot grant.
+`docs/deployment.md` records this so least-privilege advice does not silently
+break the storefront later.
+
+
+## Unreleased — complete admin dashboard
+
+The admin area could manage products, orders, promotions and customers, but it
+had no user administration, no inventory history, and no way in from the site.
+
+### Added — user management (`/admin/users`)
+
+- Every account, customers and admins, with name, email, phone, registration
+  date, role, status, order count and total spent. Search across name/email/
+  phone, filter by role and by active state.
+- Open an account for a profile with its ten most recent orders and lifetime
+  totals. Edit name, email, phone, address and role.
+- **Deactivate** an account: it keeps every record, but `POST /api/auth/login`
+  now refuses it with a 403 after the password check (so the response cannot be
+  used to discover which emails exist). Reactivating restores access.
+- Delete an account — only when it has no order history, because orders are
+  `ON DELETE RESTRICT`. The API explains that and points at deactivation rather
+  than failing with a foreign-key error.
+- Three guards against locking the shop: an admin cannot deactivate or demote
+  themselves, and the last active admin cannot be demoted.
+
+### Added — inventory (`/admin/inventory`)
+
+- New `stock_movements` ledger (migration `0004`): direction, quantity, reason,
+  source, note, optional order, who recorded it, when.
+- **Stock in**: choose a listing, quantity, source, date (backdatable for a
+  delivery recorded late) and note. **Stock out**: quantity and reason. Both
+  change `products.stock` and write the ledger row in one transaction.
+- Stock can never go negative — the decrement carries `stock >= quantity` in the
+  `UPDATE` itself, so a concurrent request cannot slip past a stale read.
+- Every other path that moves stock now writes the ledger too: a checkout
+  records the sale, a cancellation records the return, creating a listing records
+  its opening stock, and editing a listing's stock number records the difference
+  as a correction. `backfillOpeningBalances()` gives pre-existing stock an
+  opening balance once, so the totals start complete rather than at zero.
+- Egg listings gained a `category` (chicken / duck / quail / other, free text).
+
+### Added — the overview (`/admin`)
+
+- Stat cards for users, listings, total eggs on hand, orders, eggs received,
+  eggs out, collected revenue and ledger size.
+- Stock health, a dependency-free 7-day revenue bar chart, a recent inventory
+  activity feed and recent orders.
+
+### Added — entry point
+
+- `AdminAuthNav`: a sidebar on desktop that becomes a horizontally scrolling tab
+  strip on a phone, shared by every admin screen.
+- `/admin/login`: a separate staff sign-in page. A valid non-admin account is
+  logged straight back out with "That account is not an administrator."
+- The footer's EggHub column ends with an independent **Admin** link to
+  `/admin/login` — its own list item, never inside a dropdown.
+
+### Fixed
+
+- **Duplicate-key handling was broken everywhere.** Drizzle wraps driver errors
+  in `DrizzleQueryError`, so the `code === "23505"` checks in `register`,
+  `orders` and `reviews` never matched and a duplicate registration returned 500
+  instead of "email already in use". New `src/lib/db-errors.ts` unwraps
+  `error.cause` (and nested causes) and all four call sites use it.
+- **Creating a listing would have doubled its stock** once opening stock was
+  recorded: the row was inserted with stock and then the ledger added it again.
+  The insert now starts at 0 and the ledger applies the opening quantity.
+- The test truncate helper now includes `stock_movements` and retries briefly —
+  PGlite multiplexes one connection, so a route's deliberately-unawaited query
+  could otherwise fail the next test with "Connection terminated unexpectedly".
+
+### Tests
+
+33 new: 13 inventory (stock in/out, the negative guard, backdating, the ledger,
+admin-only), 14 user management (search, filters, edit, duplicate email,
+deactivation blocking login, self-protection guards, delete rules, admin-only)
+and 7 ledger invariants across products and orders.
+
 ## Unreleased — no admin entry point on the public site
 
 - **Removed the footer admin portal.** `src/components/AdminPortal.tsx` and the

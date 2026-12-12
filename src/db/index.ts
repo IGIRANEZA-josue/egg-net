@@ -29,13 +29,43 @@ export function getPool(): Pool {
     );
   }
 
+  const url = new URL(connectionString);
+  const host = url.hostname;
+  const params = url.searchParams;
+
+  // Pooled Postgres (Supabase's Supavisor, PgBouncer) runs in transaction mode,
+  // which does not support session-level prepared statements. Drizzle asks `pg`
+  // to name its statements, so those fail with "prepared statement ... does not
+  // exist" when the pooler hands the next query a different backend.
+  const pooled =
+    params.get("pgbouncer") === "true" ||
+    params.get("pool_mode") === "transaction" ||
+    /\.pooler\.supabase\.(com|net)$/.test(host);
+
+  // Managed providers require TLS, and their certificates are not in the
+  // container's trust store. `verify-full` would fail on every query, so the
+  // connection is encrypted but not certificate-verified - the same posture as
+  // DATABASE_SSL=true. Set DATABASE_SSL=false explicitly to opt out.
+  const wantsSsl =
+    process.env.DATABASE_SSL === "true" ||
+    (process.env.DATABASE_SSL !== "false" &&
+      (/supabase\.(co|com|net)$/.test(host) || params.get("sslmode") === "require"));
+
   const created = new Pool({
     connectionString,
-    max: Number(process.env.DATABASE_POOL_MAX || 10),
+    // A serverless deployment opens one pool per instance; the pooler is doing
+    // the real pooling. Ten idle connections per lambda is how you exhaust a
+    // free-tier database.
+    max: Number(process.env.DATABASE_POOL_MAX || (pooled ? 3 : 10)),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
-    ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : undefined,
+    ssl: wantsSsl ? { rejectUnauthorized: false } : undefined,
+    ...(pooled ? { statement_timeout: 30_000 } : {}),
   });
+
+  console.log(
+    `[db] pool ready: host=${host} pooled=${pooled} ssl=${Boolean(wantsSsl)} max=${created.options.max}`
+  );
 
   // A pooled connection can drop (network blip, database restart). Without this
   // listener the process dies with an unhandled 'error' event.

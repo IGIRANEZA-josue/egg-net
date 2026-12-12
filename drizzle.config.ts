@@ -19,7 +19,15 @@ export default defineConfig({
   dialect: "postgresql",
   schema: "./src/db/schema.ts",
   out: "./drizzle",
-  dbCredentials: { url },
+  dbCredentials: {
+    url,
+    // Managed providers (Supabase, Neon) require TLS and their CA is not in the
+    // runner's trust store. Opt in from the URL or DATABASE_SSL, matching what
+    // src/db/index.ts decides at runtime, so `db:migrate` and the app agree.
+    ...(/supabase\.(co|com|net)$/.test(url) || url.includes("sslmode=require") || process.env.DATABASE_SSL === "true"
+      ? { ssl: "require" as const }
+      : {}),
+  },
   strict: true,
   verbose: true,
 });
