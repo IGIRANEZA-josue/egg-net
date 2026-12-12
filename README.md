@@ -384,6 +384,11 @@ npm run db:migrate
   cookie in `src/lib/auth.ts`), not Supabase Auth, and queries run server-side as
   `postgres` — so RLS never applies and the service-role key is never needed in
   the browser.
+- **Connect as `postgres`, not a separate app role.** Supabase enables Row Level
+  Security on every table it sees, and this schema has no policies: the owner
+  bypasses RLS, any other role reads nothing and gets no error.
+- **A deployment with an empty `DATABASE_URL` looks like an empty shop**, not like
+  an error — check `/api/health` (`checks.db`) rather than the storefront.
 
 Details, including resetting the database password, are in
 [`docs/deployment.md`](docs/deployment.md#supabase).
@@ -393,9 +398,9 @@ Details, including resetting the database password, are in
 See [`docs/deployment.md`](docs/deployment.md). Short version: `next build` needs
 no database, but every API route does at runtime — a serverless host has no
 database and an ephemeral filesystem, so set `DATABASE_URL` (a managed Postgres,
-not localhost), `JWT_SECRET`, usually `DATABASE_SSL=true`, then run
-`npm run db:migrate` and the seed once against that database.
-Uploads to `public/uploads` do not survive a redeploy.
+not localhost) and `JWT_SECRET`, then run `npm run db:migrate` and the seed once
+against that database. TLS is inferred from the host, so `DATABASE_SSL` is not
+needed for Supabase. Uploads to `public/uploads` do not survive a redeploy.
 
 ## Testing
 

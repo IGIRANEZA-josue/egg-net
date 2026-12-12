@@ -90,18 +90,25 @@ introducing a least-privilege app role.
 ### The password
 
 The database password is set when the project is created and is **not
-retrievable afterwards** — only resettable. Reset it in the dashboard
-(Database → Settings → Reset database password), then put the new value in the
-connection string. Use the `postgres.<project-ref>` username form through the
-pooler, not a bare `postgres`.
+retrievable afterwards** — only resettable, and it **cannot** be changed from the
+SQL endpoint (`ALTER ROLE postgres WITH PASSWORD` fails with `42501` because that
+endpoint's role is not a superuser). So a project whose password is unknown is
+effectively unusable until someone resets it in the dashboard
+(Settings → Database → Reset database password).
+
+For that reason the deployment uses a project created for it, `egg-net-db`
+(`fmavocpozmpwcetwgmdw`, `eu-west-1`), whose password was chosen when it was
+created. If you ever need to rotate it, reset it in the dashboard and update
+`DATABASE_URL` in Vercel. Use the `postgres.<project-ref>` username form through
+the pooler, not a bare `postgres`.
 
 ### Schema and seed data
 
-The `egg-net` project is already migrated: migrations `0000`–`0004` and the five
-seed listings are applied. What is missing is an admin account, because seeding
-one needs a bcrypt hash and a password only you should know.
+`egg-net-db` is fully provisioned: migrations `0000`–`0004` replayed verbatim
+(identical schema to the test database), the five seed listings, their opening
+stock movements, and one admin account. Nothing further is required to deploy.
 
-Run this once, from the repo root, with the pooler URL:
+To rebuild a database from scratch, run this once from the repo root:
 
 ```bash
 DATABASE_URL="postgresql://postgres.<ref>:<db-password>@aws-0-<region>.pooler.supabase.com:5432/postgres" \
@@ -123,6 +130,24 @@ are in. The seed never invents credentials: without `ADMIN_EMAIL` and
 database is built from — so a migration that passes locally applies unchanged.
 `drizzle.config.ts` turns on TLS by itself for Supabase URLs, matching what the
 app does at runtime.
+
+### Checking a deployment is actually connected
+
+An empty `DATABASE_URL` is indistinguishable from an empty shop: the home page
+swallows the error and prints "No products yet", and sensitivity means the
+variable cannot be read back from the dashboard or the API. Two cheap checks:
+
+```bash
+curl -s https://<your-app>/api/health     # {"ok":true,"checks":{"db":"ok"}}
+curl -s https://<your-app>/api/products   # the live listings
+```
+
+`/api/health` runs `select 1` and returns 500 with `checks.db = "unreachable"`
+when the database cannot be reached, so it separates "misconfigured" from "no
+data yet". If it fails, temporarily print the *shape* of `DATABASE_URL` during
+the build — protocol, host, port, masked user, whether a password is present and
+its length, and any known placeholder token — and never the password itself.
+
 
 ### Supabase Auth is not used
 

@@ -41,11 +41,50 @@ handling that survives a managed, pooled database.
 - `drizzle.config.ts` turns on TLS by itself for Supabase URLs, so
   `db:migrate` and the running app make the same choice.
 
-### Applied to the `egg-net` Supabase project
+### Applied to Supabase, and wired into Vercel
 
-Migrations `0000`–`0004` were applied through the Supabase connector, giving 10
-tables with the expected column counts, matching the schema the test database is
-built from. The 5 seed products and their opening stock movements are inserted.
+The first attempt reused the pre-existing `egg-net` Supabase project, but that
+could not work: its database password was set when the project was created, is
+never retrievable, and `ALTER ROLE postgres WITH PASSWORD` is refused (the SQL
+endpoint's role is not a superuser). Rather than stop at "paste your password",
+the deployment now runs on a project created for it, `egg-net-db`
+(`fmavocpozmpwcetwgmdw`, eu-west-1), whose password was chosen here and written
+straight into Vercel — no secret is passed around.
+
+- Migrations `0000`–`0004` replayed verbatim; the result matches the original
+  schema exactly: 10 tables, the same column names and order, 32 indexes, 12
+  foreign keys, 3 CHECK constraints, and `next_order_number()` returning
+  `EGG-2026-000001`.
+- 5 seed products, 5 opening `stock_movements`, 123 eggs on hand, and one admin
+  account (password hashed with the app's own bcrypt cost).
+
+**The bug that made the live site empty.** Vercel's `DATABASE_URL` was still the
+empty placeholder from the project import — `updated_at` had never advanced past
+`created_at` — so every request threw `DATABASE_URL is not set` and the home page
+rendered "No products yet". The variable is `type: sensitive`, so it cannot be
+read back to check; the build now prints the *shape* of the URL (host, port,
+masked user, whether a password is present, any known placeholder) and never the
+password. A test build reported `DATABASE_URL is NOT SET`, which is what
+identified the fault. The probe was removed once the site was verified.
+
+Verified against production afterwards: `GET /api/health` → `{"ok":true,
+"checks":{"db":"ok"}}`, `GET /api/products` → the 5 listings with live stock,
+`GET /api/admin/dashboard` → 401 without a session, and `POST /api/auth/login`
+with the admin account → 200.
+
+Also: `JWT_SECRET` was an empty placeholder too, so login could not have worked
+even with a database. It is now a generated 64-character secret, and the
+long-dead `JWT_SECRET_FALLBACK` variable was deleted.
+
+### Supabase tables and Row Level Security
+
+Supabase installs an event trigger (`public.rls_auto_enable`) that enables RLS on
+every table created in `public`. Connect as the table owner (`postgres`) — the
+owner bypasses RLS, and a separate app role would read zero rows and need
+`ALTER DEFAULT PRIVILEGES`, which a non-superuser owner cannot grant.
+`docs/deployment.md` records this so least-privilege advice does not silently
+break the storefront later.
+
 
 ## Unreleased — complete admin dashboard
 
